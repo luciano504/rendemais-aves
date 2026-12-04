@@ -1,8 +1,7 @@
 name: Sondar operadoras (VR)
 
-# Diagnóstico temporário para o Vendas Premiadas: descobre onde o VR grava a
-# operadora de caixa de cada cupom. Mostra só nomes de colunas e contagens
-# (este repo é público — nenhum nome de pessoa vai para o resumo).
+# Diagnóstico temporário (agora: preço do panetone no caixa).
+# Repo público: só preços, datas e contagens no resumo — nenhum nome de pessoa.
 on:
   workflow_dispatch: {}
 
@@ -30,22 +29,29 @@ jobs:
               return pd.read_csv(io.StringIO(t))
           def bloco(tit,sql):
               d=q(sql); out.append(f"### {tit}\n")
-              out.append(d if isinstance(d,str) else "```\n"+d.to_string(index=False)[:6000]+"\n```")
+              out.append(d if isinstance(d,str) else "```\n"+d.to_string(index=False)[:9000]+"\n```")
               out.append("\n")
-          bloco("Cobertura: vendas de 105,106,371,3421,3420,3422 em nov/26 por loja","""
-            select v.id_loja, count(distinct v.id) cupons,
-                   count(distinct v.id) filter (where o.id is not null) cupons_com_operadora,
-                   count(distinct v.matricula) matriculas, count(distinct o.id) operadoras_achadas,
-                   count(distinct v.id) filter (where v.matricula is null or v.matricula=0) sem_matricula
-            from pdv.venda v join pdv.vendaitem vi on vi.id_venda=v.id
-            left join pdv.operador o on o.matricula=v.matricula and o.id_loja=v.id_loja
-            where vi.id_produto in (105,106,371,3421,3420,3422) and v.data>='2026-11-01'
-              and not v.cancelado and not vi.cancelado
-            group by 1 order by 1""")
-          bloco("Matrícula repetida em mais de uma loja (operadora que trabalha em 2 lojas?)","""
-            select count(*) matriculas_em_varias_lojas from (select matricula from pdv.operador where id_situacaocadastro=1 group by matricula having count(distinct id_loja)>1) x""")
-          bloco("Operadoras ativas por loja","select id_loja, count(*) ativas, count(*) filter (where id_tiponiveloperador is not null) com_nivel from pdv.operador where id_situacaocadastro=1 group by 1 order by 1")
-          bloco("Níveis de operador","select id, descricao from pdv.tiponiveloperador order by 1")
+          bloco("Produtos PANET ativos com estoque/venda","""
+            select p.id, p.descricaocompleta, sum(pc.estoque) estoque_rede, max(pc.dataultimavenda) ult_venda
+            from produto p join produtocomplemento pc on pc.id_produto=p.id
+            where p.descricaocompleta ilike '%panet%' and pc.id_loja in (1,2,3,5,8,9)
+            group by 1,2 having sum(pc.estoque)>0 or max(pc.dataultimavenda)>='2026-11-01' order by 3 desc""")
+          bloco("Preço hoje no cadastro por loja (105 e 106)","""
+            select pc.id_produto, pc.id_loja, pc.precovenda, pc.precodiaseguinte, pc.estoque
+            from produtocomplemento pc where pc.id_produto in (105,106) and pc.id_loja in (1,2,3,5,8,9) order by 1,2""")
+          bloco("Ofertas cadastradas desde 01/11 para panetones","""
+            select o.id, o.id_loja, o.id_produto, o.datainicio, o.datatermino, o.precooferta, o.preconormal, o.id_situacaooferta
+            from oferta o join produto p on p.id=o.id_produto
+            where p.descricaocompleta ilike '%panet%' and (o.datatermino>='2026-11-01' or o.datainicio>='2026-11-01')
+            order by o.datainicio desc, o.id_produto, o.id_loja""")
+          bloco("Preço cobrado no caixa por dia (105 e 106) — últimos 10 dias","""
+            select vi.id_produto, v.id_loja, v.data, sum(vi.quantidade) qtd,
+                   round(sum(vi.valortotal)/nullif(sum(vi.quantidade),0),2) preco_medio,
+                   min(vi.precovenda) preco_min, max(vi.precovenda) preco_max,
+                   sum(vi.quantidade) filter (where vi.oferta) qtd_em_oferta
+            from pdv.vendaitem vi join pdv.venda v on v.id=vi.id_venda
+            where vi.id_produto in (105,106) and v.data>=current_date-10 and not v.cancelado and not vi.cancelado
+            group by 1,2,3 order by 1,3,2""")
           open(os.environ["GITHUB_STEP_SUMMARY"],"a").write("\n".join(str(x) for x in out))
           PY
           python s.py
